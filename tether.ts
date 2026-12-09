@@ -388,7 +388,105 @@ function cmdInit(target: string | undefined) {
   const lines = fs.existsSync(gi) ? fs.readFileSync(gi, "utf8").split("\n") : [];
   const add = [".tether/", ".DS_Store"].filter((l) => !lines.includes(l));
   if (add.length) fs.appendFileSync(gi, (lines.length && lines.at(-1) !== "" ? "\n" : "") + add.join("\n") + "\n");
-  console.log(`tether repo ready at ${repo}. Add sections to tether.ini, then run \`tether status\`.`);
+  console.log(`tether repo ready at ${repo}.\nTrack something with \`tether add <path>\` (or edit tether.ini), then run \`tether capture\`.`);
+}
+
+// ------------------------------------------------------------------ add
+
+const SECRETISH = /(^|\/)(\.env(\..+)?|\.npmrc|\.netrc|id_(rsa|dsa|ecdsa|ed25519)|[^/]*\.(pem|key|p12|pfx)|[^/]*(secret|token|credential|password)[^/]*)$/i;
+const MANY_FILES = 300, MANY_BYTES = 20 * 1024 * 1024;
+
+const tilde = (p: string) => {
+  const home = os.homedir();
+  return p === home ? "~" : p.startsWith(home + path.sep) ? "~" + p.slice(home.length) : p;
+};
+const inside = (p: string, dir: string) => p === dir || p.startsWith(dir + path.sep);
+const kb = (n: number) => (n < 1024 * 1024 ? `${Math.ceil(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+/** ~/.claude/skills -> claude-skills, ~/.cursor -> cursor: the last two path parts, without leading dots. */
+function defaultName(abs: string, taken: Set<string>): string {
+  const segs = tilde(abs).split("/").filter((s) => s && s !== "~").slice(-2)
+    .map((s) => s.replace(/^\.+/, "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, ""))
+    .filter(Boolean);
+  const base = segs.join("-") || "files";
+  let name = base;
+  for (let n = 2; taken.has(name); n++) name = `${base}-${n}`;
+  return name;
+}
+
+interface AddOpts { name?: string; include?: string[]; exclude?: string[]; dryRun?: boolean; force?: boolean }
+
+function cmdAdd(paths: string[], o: AddOpts) {
+  if (!paths.length) die("usage: tether add <path> [path ...] [--name N] [--include GLOBS] [--exclude GLOBS]");
+  if (o.name && paths.length > 1) die("--name only works with a single path");
+  const globs = (xs?: string[]) => (xs ?? []).flatMap((x) => x.split(/\s+/)).filter(Boolean);
+  const include = globs(o.include), exclude = globs(o.exclude);
+
+  const text = fs.existsSync(MANIFEST) ? fs.readFileSync(MANIFEST, "utf8") : "";
+  const sections = parseIni(text);
+  const taken = new Set(sections.keys());
+  const existing = [...sections].map(([n, s]) => new Entry(n, s));
+  const tracked = new Map<string, string>();                    // live file -> section tracking it
+  for (const e of existing) for (const rel of e.scan(e.live)) tracked.set(path.join(e.live, rel), e.name);
+
+  let out = "";
+  for (const raw of paths) {
+    const abs = path.resolve(expand(raw));
+    let st: fs.Stats;
+    try { st = fs.statSync(abs); } catch { die(`${raw}: no such file or folder`); }
+    if (inside(abs, REPO) || inside(REPO, abs)) die(`${raw}: overlaps this tether repo (${tilde(REPO)}), which can't track itself`);
+    const isFile = !st.isDirectory();
+    if (isFile && (include.length || exclude.length)) die(`${raw}: --include and --exclude only apply to folders`);
+
+    const name = o.name ?? defaultName(abs, taken);
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || name.startsWith(".")) die(`section name "${name}": use letters, digits, . _ - (not starting with .)`);
+    if (taken.has(name)) die(`tether.ini already has a [${name}] section; pick another with --name`);
+
+    const sec: Record<string, string> = isFile ? { file: tilde(abs) } : { dir: tilde(abs) };
+    if (include.length) sec.include = include.join(" ");
+    if (exclude.length) sec.exclude = exclude.join(" ");
+    let entry = new Entry(name, sec);
+    let files = [...entry.scan(entry.live)];
+
+    const clash = files.map((r) => path.join(entry.live, r)).filter((f) => tracked.has(f));
+    if (clash.length) {
+      const owners = [...new Set(clash.map((f) => tracked.get(f)))].join(", ");
+      console.error(`${raw}: ${clash.length} of its files are already tracked by [${owners}], e.g.\n  ${clash.slice(0, 3).map(tilde).join("\n  ")}`);
+      die("Narrow it with --include/--exclude, or change the existing section.");
+    }
+
+    // Files that look like secrets stay out unless --force: excluded by name for a folder, refused for a single file.
+    const secrets = files.filter((r) => SECRETISH.test(r));
+    if (secrets.length && !o.force) {
+      if (isFile) die(`${raw} looks like it might hold secrets, so it wasn't added. Pass --force if it's safe to version.`);
+      sec.exclude = [...exclude, ...secrets].join(" ");
+      entry = new Entry(name, sec);
+      files = [...entry.scan(entry.live)];
+      console.log(`! Left out ${secrets.length} file(s) that look like they might hold secrets (pass --force to keep them):\n    ` +
+                  secrets.slice(0, 8).join("\n    ") + (secrets.length > 8 ? "\n    ..." : ""));
+    } else if (secrets.length) {
+      console.log(`! Keeping ${secrets.length} file(s) that look like secrets, because of --force: ${secrets.slice(0, 3).join(", ")}` +
+                  (secrets.length > 3 ? ", ..." : ""));
+    }
+    const bytes = files.reduce((n, r) => n + fs.lstatSync(path.join(entry.live, r)).size, 0);
+    if (!isFile && (files.length > MANY_FILES || bytes > MANY_BYTES) && !o.force) {
+      const top = new Map<string, number>();
+      for (const r of files) top.set(r.split("/")[0], (top.get(r.split("/")[0]) ?? 0) + 1);
+      const biggest = [...top].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([d, n]) => `${d} (${n})`).join(", ");
+      die(`${raw} matches ${files.length} files (${kb(bytes)}), mostly in: ${biggest}.\n` +
+          `Narrow it with --include 'skills/** commands/**' or --exclude, or pass --force to add it anyway.`);
+    }
+    if (!files.length) console.log(`! ${raw}: nothing matches yet. The section is still added.`);
+
+    out += `\n[${name}]\n` + Object.entries(sec).map(([k, v]) => `${k} = ${v}`).join("\n") + "\n";
+    taken.add(name);
+    for (const r of files) tracked.set(path.join(entry.live, r), name);
+    console.log(`${o.dryRun ? "Would add" : "Added"} [${name}]: ${tilde(abs)}, ${files.length} file(s), ${kb(bytes)}`);
+  }
+
+  if (o.dryRun) return process.stdout.write("\nThe new tether.ini lines would be:" + out);
+  fs.appendFileSync(MANIFEST, (text && !text.endsWith("\n") ? "\n" : "") + out);
+  console.log("\nNext: `tether status` to see the files, then `tether capture` to copy them in.");
 }
 
 const git = (...args: string[]) => spawnSync("git", ["-C", REPO, ...args], { stdio: "inherit" });
@@ -405,13 +503,14 @@ function cmdCapture(names: string[], o: Opts) {
 const HELP = `usage: tether [-C <repo>] <command> [section ...] [options]
 
   init     [path]               make a folder a tether repo (manifest, .gitignore, git init)
+  add      <path> [path ...]    track a folder or file: --name N, --include GLOBS, --exclude GLOBS
   status   [-a]                 what differs and which side changed (-a: list in-sync files too)
   diff                          unified diff, repo vs live
   capture  [-n] [-f] [-c] [-m]  copy live changes into the repo
   apply    [-n] [-f]            copy repo changes to the live locations
 
-  -n, --dry-run    show what would be copied
-  -f, --force      resolve conflicts in this direction's favour
+  -n, --dry-run    show what would be copied (or, for add, the lines it would write)
+  -f, --force      resolve conflicts in this direction's favour (add: allow a very large folder or secret-looking files)
   -c, --commit     (capture) git commit the result; -m sets the message
   -C, --repo       the tether repo (default: $TETHER_REPO, else nearest tether.ini above cwd)
   section ...      limit to these manifest sections`;
@@ -427,6 +526,9 @@ function main() {
       message: { type: "string", short: "m" },
       help: { type: "boolean", short: "h" },
       repo: { type: "string", short: "C" },
+      name: { type: "string" },
+      include: { type: "string", multiple: true },
+      exclude: { type: "string", multiple: true },
     },
   });
   const [cmd, ...names] = positionals;
@@ -435,6 +537,7 @@ function main() {
   if (cmd === "init") return cmdInit(values.repo ?? names[0]);
   useRepo(findRepo(values.repo));
   if (cmd === "status") cmdStatus(names, o);
+  else if (cmd === "add") cmdAdd(names, { ...values, dryRun: values["dry-run"] });
   else if (cmd === "diff") cmdDiff(names);
   else if (cmd === "capture") cmdCapture(names, o);
   else if (cmd === "apply") transfer(names, o, "apply");

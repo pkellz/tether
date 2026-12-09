@@ -10,9 +10,32 @@ Tether allows you to create a single "tethered" folder that tracks both skill fo
 
 > A **tethered repo** is any repo with a `tether.ini` manifest.
 
-`tether.ini` contains file mappings that declare what files you want to track and where they're located. You can define several file mappings. `tether add` refuses a file already tracked in this repo. 
+`tether.ini` contains file mappings that declare what files you want to track and where they're located. You can define several file mappings. `tether add` refuses a file already tracked in this repo.
 
 Running `tether capture` will read the `tether.ini` file mappings, locate the files, and **copy them** into the tethered repo.
+
+## Example tether.ini
+```ini
+# One [section] per group
+# Copied files will land in files/<section>/<path relative to dir>.
+
+[claude]
+dir = ~/.claude
+include = skills/** commands/**
+exclude = skills/synced/**
+
+[cursor]
+dir = ~/.cursor
+include = skills/**
+
+# file = is shorthand for a single live file
+[gitconfig]
+file = ~/.gitconfig
+```
+
+`dir` is the live folder.
+`include` and `exclude` are globs relative to that folder, space or newline separated. `include` defaults to `**`.
+`tether init` writes a commented starter file, and `tether add` appends a section for you. 
 
 Single TypeScript file, no dependencies, no build: needs Node 22.18+ or 23.6+ (runs `.ts` directly).
 

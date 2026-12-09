@@ -14,7 +14,7 @@ Tether allows you to create a single "tethered" folder that tracks both skill fo
 
 Running `tether capture` will read the `tether.ini` file mappings, locate the files, and **copy them** into the tethered repo.
 
-## Example tether.ini
+## Example `tether.ini`
 ```ini
 # One [section] per group
 # Copied files will land in files/<section>/<path relative to dir>.

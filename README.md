@@ -10,11 +10,11 @@ Tether allows you to create a single "tethered" folder that tracks both skill fo
 
 > A **tethered repo** is any repo with a `tether.ini` manifest.
 
-`tether.ini` contains file mappings that declare what files you want to track and where they're located. You can define several file mappings, as long as no two track the same live file. 
+`tether.ini` contains file mappings that declare what files you want to track and where they're located. You can define several file mappings. `tether add` refuses a file already tracked in this repo. 
 
 Running `tether capture` will read the `tether.ini` file mappings, locate the files, and **copy them** into the tethered repo.
 
-Single TypeScript file, no dependencies, no build: needs Node 22.18+ (runs `.ts` directly).
+Single TypeScript file, no dependencies, no build: needs Node 22.18+ or 23.6+ (runs `.ts` directly).
 
 ## Install
 
@@ -36,15 +36,15 @@ This will allow you to run `tether` from anywhere in the terminal.
 | `tether capture [-c] [-m msg]` | Copy live changes into the repo, optionally commit |
 | `tether apply` | Copy repo changes (a pull, a revert, an edit in `files/`) to the live locations |
 
-The repo is `-C <path>`, else `$TETHER_REPO`, else the nearest folder at or above the current one
-that has a `tether.ini`. Every command takes section names to limit it (`tether capture cursor`);
-capture and apply take `-n` (dry run) and `-f` (let this direction win conflicts).
+For every command except `init`, the repo is `-C <path>`, else `$TETHER_REPO`, else the nearest folder at or above the current one
+that has a `tether.ini`. `init` uses `-C` or `[path]`, otherwise the current directory. `status`, `diff`, `capture`, and `apply` take section names to limit them (`tether capture cursor`);
+`capture` and `apply` take `-n` (dry run) and `-f` (let this direction win conflicts). `add` takes `-n` to print the new lines without writing them, and `-f` to allow a folder over 300 files or 20 MB, or files whose names look like secrets.
 
 ## How it decides what to copy
 
 Each repo keeps per-machine state in `.tether/state.json` (gitignored): each file's hash at the
 last sync. So tether can tell "edited live" from "changed in the repo" from "both" (a conflict,
-skipped until you pass `--force`). Deletes carry over in both directions. `apply` backs up every
+skipped until you pass `--force`). Deletes carry over in both directions. If the whole live folder is missing, `capture` skips those files and leaves the repo copies in place. `apply` backs up every
 live file it overwrites or deletes to `.tether/backups/<time>/`.
 
 **New machine:** clone the tethered repo, then `tether status` and `tether apply`. Live files

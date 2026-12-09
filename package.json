@@ -1,0 +1,14 @@
+{
+  "name": "tether",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "tether": "tether.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11"
+  }
+}

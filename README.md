@@ -1,3 +1,5 @@
+![tether](docs/tether.png)
+
 # tether
 
 Versions files that have to live in scattered places (Claude/Cursor skills and commands, scripts)
@@ -9,13 +11,16 @@ Single TypeScript file, no dependencies, no build: needs Node 22.18+ (runs `.ts`
 
 ## Install
 
-    ln -s "$PWD/tether.ts" ~/.local/bin/tether
+```
+ln -s "$PWD/tether.ts" ~/.local/bin/tether
+```
 
 ## Use
 
 | Command | Does |
 |---|---|
 | `tether init [path]` | Make a folder a tether repo: starter manifest, `.gitignore`, `git init` |
+| `tether add <path> [--include GLOBS] [--exclude GLOBS] [--name N]` | Track a folder or file: writes the `tether.ini` section for you |
 | `tether status` | What differs, and which side changed (`-a` lists in-sync files too) |
 | `tether diff` | Unified diff, repo vs live |
 | `tether capture [-c] [-m msg]` | Copy live changes into the repo, optionally commit |

@@ -1,7 +1,6 @@
 ![tether](docs/tether.png)
 
 # Tether
----
 
 ## Problem
 You want to track a group of files in Git but you CANNOT move them to the same folder / repo. For example, you want to version control your Cursor and Claude skills. Those files typically must live in `*/.cursor/` and `*/.claude/`, respectively. Dumping both platform's skills into one tracked repo is undesirable - you'd need to reconfigure your agents to know where your skills live.
